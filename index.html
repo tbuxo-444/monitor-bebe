@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bebé">
+<meta name="theme-color" content="#1a1524">
+<title>Monitor do bebé</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a1524'/%3E%3Cpath d='M40 14a18 18 0 1 0 10 32A20 20 0 0 1 40 14z' fill='%23f4e6c8'/%3E%3C/svg%3E">
+<style>
+/* VOICE: terno, calmo, poucas palavras — usado de noite, meio a dormir
+   IDEA: um quarto de bebé à noite; a lua é o sinal de "está tudo bem"
+   PICTURE: o próprio vídeo do bebé ocupa o ecrã; no início, uma lua grande
+   COLOUR: noite ameixa #1a1524, luar #f4e6c8, rosa #f29ca3 para alertas
+   TYPE / LAYOUT: Nunito arredondada; ecrã inteiro, controlos grandes em baixo */
+:root{--bg:#1a1524;--bg2:#251e33;--ink:#f4e6c8;--dim:#b9aec6;--rose:#f29ca3;--ok:#9fd8b5;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Nunito",ui-rounded,system-ui,-apple-system,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select{font:inherit;color:inherit}
+.btn{min-height:48px;padding:10px 18px;border-radius:999px;border:1px solid #ffffff2a;background:var(--bg2);cursor:pointer;white-space:nowrap}
+.btn:focus-visible,select:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+.btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.big{min-height:64px;font-size:19px;font-weight:700;width:100%}
+select{min-height:48px;border-radius:999px;padding:8px 14px;background:var(--bg2);border:1px solid #ffffff2a}
+.screen{position:fixed;inset:0;display:none;padding:max(env(safe-area-inset-top),16px) max(env(safe-area-inset-right),16px) max(env(safe-area-inset-bottom),16px) max(env(safe-area-inset-left),16px)}
+.screen.show{display:flex}
+/* início */
+#home{flex-direction:column;align-items:center;justify-content:center;gap:28px;text-align:center;overflow:auto}
+.moon{width:min(46vw,220px);aspect-ratio:1;position:relative}
+.moon svg{width:100%;height:100%;animation:float 6s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-8px)}}
+h1{font-size:clamp(32px,7vw,46px);line-height:1.05;margin:0;text-wrap:balance}
+.lead{color:var(--dim);margin:8px 0 0;max-width:34ch}
+.choices{display:grid;gap:12px;width:min(100%,380px)}
+.hint{font-size:14px;color:var(--dim);max-width:44ch}
+/* vídeo (câmara e visualização) */
+#cam,#view{flex-direction:column;gap:12px;padding-top:max(env(safe-area-inset-top),12px)}
+.stage{position:relative;flex:1;border-radius:22px;overflow:hidden;background:#000}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;transition:filter .3s}
+.stage.night video{filter:brightness(2) contrast(1.3) grayscale(1)}
+.pill{position:absolute;top:12px;left:12px;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#000a;font-size:14px;font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--dim)}
+.dot.live{background:var(--ok);box-shadow:0 0 0 0 #9fd8b580;animation:pulse 2s infinite}
+.dot.bad{background:var(--rose)}
+@keyframes pulse{70%{box-shadow:0 0 0 8px #9fd8b500}}
+.msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--dim)}
+.msg[hidden]{display:none}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center}
+.meter{display:flex;align-items:center;gap:10px;flex:1 1 200px;max-width:360px;font-size:14px;color:var(--dim)}
+.meter i{flex:1;height:10px;border-radius:5px;background:#ffffff1a;overflow:hidden;display:block}
+.meter b{display:block;height:100%;width:0;background:var(--ok);border-radius:5px;transition:width .15s}
+.meter.loud b{background:var(--rose)}
+.meter.loud span{color:var(--rose);font-weight:700}
+/* painel de ligação na câmara */
+.share{display:flex;gap:16px;align-items:center;background:var(--bg2);border-radius:22px;padding:14px;flex-wrap:wrap}
+.qr{background:#fff;border-radius:12px;padding:8px;width:132px;height:132px;flex:none}
+.qr svg,.qr img{width:100%;height:100%;display:block}
+.share p{margin:0 0 8px;font-size:15px;color:var(--dim)}
+.share code{font-size:13px;word-break:break-all;color:var(--ink)}
+.sharetxt{flex:1 1 220px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#blackout{position:fixed;inset:0;background:#000;display:none;align-items:flex-end;justify-content:center;padding-bottom:40px;color:#ffffff40;font-size:14px;z-index:9}
+#blackout.show{display:flex}
+@media (orientation:landscape) and (min-width:700px){#cam{flex-direction:row}#cam .side{width:340px;display:flex;flex-direction:column;gap:12px;overflow:auto}#cam .share{flex-direction:column;align-items:flex-start}}
+@media (prefers-reduced-motion:reduce){.moon svg,.dot.live{animation:none}}
+</style>
+</head>
+<body>
+
+<section id="home" class="screen show">
+  <div class="moon" aria-hidden="true"><svg viewBox="0 0 200 200"><defs><radialGradient id="g" cx=".35" cy=".35"><stop offset="0" stop-color="#fff6e0"/><stop offset="1" stop-color="#e8d3a8"/></radialGradient></defs><circle cx="100" cy="100" r="96" fill="#f4e6c812"/><path d="M128 28a76 76 0 1 0 44 116A84 84 0 0 1 128 28z" fill="url(#g)"/><g fill="#f4e6c8"><circle cx="150" cy="50" r="3"/><circle cx="170" cy="90" r="2"/><circle cx="40" cy="40" r="2.5"/></g></svg></div>
+  <div><h1>Monitor do bebé</h1><p class="lead">Um aparelho filma, o outro vê. O vídeo vai direto de um para o outro.</p></div>
+  <div class="choices">
+    <button class="btn big on" id="goCam">Este aparelho é a câmara</button>
+    <button class="btn big" id="goView">Quero ver o bebé</button>
+  </div>
+  <p class="hint" id="homeHint">No iPad escolhe “câmara”. Depois lê o código QR com o iPhone.</p>
+</section>
+
+<section id="cam" class="screen">
+  <div class="stage" id="camStage">
+    <video id="preview" playsinline autoplay muted></video>
+    <div class="pill"><span class="dot" id="camDot"></span><span id="camStatus">A ligar…</span></div>
+    <div class="msg" id="camMsg" hidden></div>
+  </div>
+  <div class="side">
+    <div class="share">
+      <div class="qr" id="qr"></div>
+      <div class="sharetxt">
+        <p>Lê este código com a câmara do iPhone, ou abre este link no Chrome:</p>
+        <code id="link"></code>
+        <div class="row"><button class="btn" id="copy">Copiar link</button><button class="btn" id="newRoom" title="Os links antigos deixam de funcionar">Novo link</button></div>
+      </div>
+    </div>
+    <div class="bar">
+      <button class="btn" id="flip">Trocar câmara</button>
+      <select id="quality" aria-label="Qualidade"><option value="540">Qualidade normal</option><option value="360">Poupar bateria</option><option value="720">Alta qualidade</option></select>
+      <button class="btn on" id="dim">Escurecer ecrã</button>
+    </div>
+    <p class="hint">Deixa o iPad ligado ao carregador. Em Definições › Ecrã e brilho › Bloqueio automático escolhe “Nunca”. Não feches o Safari.</p>
+  </div>
+</section>
+
+<section id="view" class="screen">
+  <div class="stage" id="viewStage">
+    <video id="remote" playsinline autoplay muted></video>
+    <div class="pill"><span class="dot" id="viewDot"></span><span id="viewStatus">A procurar a câmara…</span></div>
+    <div class="msg" id="viewMsg">A procurar a câmara…</div>
+  </div>
+  <div class="bar">
+    <button class="btn on" id="sound">Ligar som</button>
+    <button class="btn" id="night">Modo noturno</button>
+    <button class="btn" id="full">Ecrã inteiro</button>
+    <div class="meter" id="meter"><span>Som</span><i><b id="level"></b></i></div>
+  </div>
+</section>
+
+<div id="blackout" role="button" tabindex="0">A transmitir · toca para mostrar</div>
+
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const PEER_OPTS = Object.assign({debug:1, config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}]}}, window.__PEER_OPTS || {});
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const newId = () => 'bebe-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+const show = id => { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('show', s.id === id)); };
+const params = new URLSearchParams(location.search);
+
+/* ---------- câmara (iPad) ---------- */
+let camPeer, stream, facing = store.get('mb-facing') || 'environment', room = store.get('mb-room');
+const viewers = new Map();
+let wakeLock = null, camRetry;
+
+function viewerLink(){ return location.origin + location.pathname + '?ver=' + room; }
+function drawShare(){
+  const url = viewerLink();
+  $('link').textContent = url;
+  const q = qrcode(0, 'M'); q.addData(url); q.make();
+  $('qr').innerHTML = q.createSvgTag({cellSize:4, margin:0, scalable:true});
+}
+function camState(text, kind){ $('camStatus').textContent = text; $('camDot').className = 'dot ' + (kind || ''); }
+function updateCount(){
+  const n = viewers.size;
+  camState(n ? (n === 1 ? 'A transmitir · 1 a ver' : 'A transmitir · ' + n + ' a ver') : 'Pronta · ninguém a ver', 'live');
+}
+function constraints(){
+  const h = +$('quality').value, w = Math.round(h * 16 / 9);
+  return {video:{facingMode:{ideal:facing}, width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:15, max:20}},
+          audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:true}};
+}
+async function getStream(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia(constraints());
+  $('preview').srcObject = stream;
+  $('preview').style.transform = facing === 'user' ? 'scaleX(-1)' : '';
+  stream.getTracks().forEach(t => t.addEventListener('ended', () => setTimeout(restartStream, 1000)));
+  for (const v of viewers.values()) {
+    const pc = v.call && v.call.peerConnection; if (!pc) continue;
+    for (const s of pc.getSenders()) { const t = stream.getTracks().find(t => s.track && t.kind === s.track.kind); if (t) s.replaceTrack(t).catch(()=>{}); }
+  }
+}
+async function restartStream(){
+  if (document.hidden || !$('cam').classList.contains('show')) return;
+  if (stream && stream.getTracks().every(t => t.readyState === 'live')) return;
+  try { await getStream(); } catch(e) {}
+}
+async function startCamera(){
+  show('cam'); store.set('mb-role', 'cam');
+  if (!room) { room = newId(); store.set('mb-room', room); }
+  $('quality').value = store.get('mb-quality') || '540';
+  drawShare();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail('Este browser não deixa usar a câmara. Abre este link no Safari, com https.'); return; }
+  try { await getStream(); }
+  catch(e) { camFail('Não consegui usar a câmara (' + (e.name || 'erro') + '). Em Definições › Safari › Câmara e Microfone escolhe “Permitir”, e recarrega.'); return; }
+  connectCam(); keepAwake();
+}
+function camFail(t){ camState('Sem câmara', 'bad'); $('camMsg').hidden = false; $('camMsg').textContent = t; }
+function connectCam(){
+  clearTimeout(camRetry);
+  if (camPeer) camPeer.destroy();
+  camState('A ligar…');
+  const p = camPeer = new Peer(room, PEER_OPTS);
+  p.on('open', updateCount);
+  p.on('connection', conn => {
+    conn.on('open', () => {
+      const call = p.call(conn.peer, stream);
+      viewers.set(conn.peer, {conn, call}); updateCount();
+      call.on('close', () => drop(conn.peer));
+      call.on('error', () => drop(conn.peer));
+    });
+    conn.on('close', () => drop(conn.peer));
+    conn.on('error', () => drop(conn.peer));
+  });
+  p.on('disconnected', () => { if (p === camPeer && !p.destroyed) { camState('Sem internet · a tentar…', 'bad'); setTimeout(() => { if (!p.destroyed) p.reconnect(); }, 3000); } });
+  p.on('error', e => {
+    if (p !== camPeer) return;
+    if (e.type === 'peer-unavailable') return;
+    camState(e.type === 'unavailable-id' ? 'A retomar ligação…' : 'Sem ligação · a tentar…', 'bad');
+    p.destroy(); viewers.clear();
+    camRetry = setTimeout(connectCam, e.type === 'unavailable-id' ? 5000 : 4000);
+  });
+}
+function drop(id){ const v = viewers.get(id); if (!v) return; viewers.delete(id); try{v.call.close()}catch(e){} try{v.conn.close()}catch(e){} updateCount(); }
+setInterval(() => { for (const v of viewers.values()) { try { v.conn.send('ping'); } catch(e){} } }, 4000);
+async function keepAwake(){ try { if ('wakeLock' in navigator && !document.hidden) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {} }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if ($('cam').classList.contains('show')) { keepAwake(); restartStream(); if (!camPeer || camPeer.destroyed) connectCam(); else if (camPeer.disconnected) camPeer.reconnect(); }
+  if ($('view').classList.contains('show')) checkViewer();
+});
+$('flip').onclick = async () => { facing = facing === 'user' ? 'environment' : 'user'; store.set('mb-facing', facing); try { await getStream(); } catch(e){} };
+$('quality').onchange = async () => { store.set('mb-quality', $('quality').value); try { await getStream(); } catch(e){} };
+$('copy').onclick = async () => { try { await navigator.clipboard.writeText(viewerLink()); $('copy').textContent = 'Copiado'; } catch(e) { $('copy').textContent = 'Seleciona o link'; } setTimeout(() => $('copy').textContent = 'Copiar link', 2000); };
+let confirmNew = false;
+$('newRoom').onclick = () => {
+  if (!confirmNew) { confirmNew = true; $('newRoom').textContent = 'Tens a certeza?'; setTimeout(() => { confirmNew = false; $('newRoom').textContent = 'Novo link'; }, 4000); return; }
+  confirmNew = false; $('newRoom').textContent = 'Novo link';
+  room = newId(); store.set('mb-room', room); viewers.clear(); drawShare(); connectCam();
+};
+$('dim').onclick = () => { $('blackout').classList.add('show'); };
+$('blackout').onclick = () => { $('blackout').classList.remove('show'); };
+
+/* ---------- visualizar (iPhone / Chrome) ---------- */
+let viewPeer, viewRoom, lastPing = 0, viewRetry, gotStream = false, audioCtx, analyser, meterSrc;
+function viewState(text, kind, big){ $('viewStatus').textContent = text; $('viewDot').className = 'dot ' + (kind || ''); $('viewMsg').hidden = !big; if (big) $('viewMsg').textContent = big; }
+function startViewer(id){
+  viewRoom = id; store.set('mb-view', id); store.set('mb-role', 'view');
+  show('view'); connectViewer();
+}
+function retryViewer(ms){ clearTimeout(viewRetry); viewRetry = setTimeout(connectViewer, ms); }
+function connectViewer(){
+  clearTimeout(viewRetry);
+  if (viewPeer) viewPeer.destroy();
+  gotStream = false; lastPing = Date.now();
+  if (!$('remote').srcObject) viewState('A procurar a câmara…', '', 'A procurar a câmara…');
+  const p = viewPeer = new Peer(PEER_OPTS);
+  p.on('open', () => {
+    const conn = p.connect(viewRoom, {reliable:true});
+    conn.on('data', () => { lastPing = Date.now(); });
+    conn.on('close', () => { if (p === viewPeer) lost(); });
+  });
+  p.on('call', call => {
+    call.answer();
+    call.on('stream', s => {
+      if (p !== viewPeer) return;
+      gotStream = true; lastPing = Date.now();
+      const v = $('remote'); v.srcObject = s; v.play().catch(()=>{});
+      viewState('Em direto', 'live', '');
+      $('viewMsg').hidden = true;
+      meter(s);
+    });
+    call.on('close', () => { if (p === viewPeer) lost(); });
+    const pc = call.peerConnection;
+    if (pc) pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed' && p === viewPeer) lost(); });
+  });
+  p.on('error', e => {
+    if (p !== viewPeer) return;
+    if (e.type === 'peer-unavailable') { viewState('Câmara desligada', 'bad', 'A câmara não está ligada. Confirma que o iPad tem esta página aberta. Tento outra vez sozinho.'); retryViewer(5000); }
+    else { viewState('Sem ligação · a tentar…', 'bad'); retryViewer(4000); }
+  });
+}
+function lost(){ viewState('Ligação perdida · a tentar…', 'bad'); retryViewer(2500); }
+function checkViewer(){ if (!viewPeer || viewPeer.destroyed || viewPeer.disconnected || (gotStream && Date.now() - lastPing > 15000)) connectViewer(); }
+setInterval(() => { if ($('view').classList.contains('show') && gotStream && Date.now() - lastPing > 15000) lost(); }, 5000);
+
+function meter(s){
+  try {
+    if (!s.getAudioTracks().length) return;
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (meterSrc) meterSrc.disconnect();
+    meterSrc = audioCtx.createMediaStreamSource(s);
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+    meterSrc.connect(analyser);
+  } catch(e) {}
+}
+let loudSince = 0;
+const buf = new Uint8Array(1024);
+(function tick(){
+  if (analyser) {
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0; for (const x of buf) { const d = (x - 128) / 128; sum += d * d; }
+    const lvl = Math.min(1, Math.sqrt(sum / buf.length) * 6);
+    $('level').style.width = (lvl * 100).toFixed(0) + '%';
+    const loud = lvl > 0.45;
+    if (loud && !loudSince) loudSince = Date.now(); if (!loud) loudSince = 0;
+    const alert = loudSince && Date.now() - loudSince > 700;
+    $('meter').classList.toggle('loud', !!alert);
+    $('meter').querySelector('span').textContent = alert ? 'Barulho!' : 'Som';
+  }
+  requestAnimationFrame(tick);
+})();
+document.addEventListener('pointerdown', () => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); });
+$('sound').onclick = () => {
+  const v = $('remote'); v.muted = !v.muted; v.play().catch(()=>{});
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  $('sound').textContent = v.muted ? 'Ligar som' : 'Desligar som';
+  $('sound').classList.toggle('on', v.muted);
+};
+$('night').onclick = () => { const on = $('viewStage').classList.toggle('night'); $('night').classList.toggle('on', on); store.set('mb-night', on ? '1' : ''); };
+if (store.get('mb-night')) { $('viewStage').classList.add('night'); $('night').classList.add('on'); }
+$('full').onclick = () => {
+  const st = $('viewStage'), v = $('remote');
+  if (st.requestFullscreen) st.requestFullscreen().catch(() => {}); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+};
+
+/* ---------- arranque ---------- */
+$('goCam').onclick = startCamera;
+$('goView').onclick = () => {
+  const id = params.get('ver') || store.get('mb-view');
+  if (id) startViewer(id); else { $('homeHint').textContent = 'Primeiro abre esta página no iPad e escolhe “câmara”. Depois lê o código QR que aparece lá com o iPhone.'; }
+};
+if (params.get('ver')) startViewer(params.get('ver'));
+else if (store.get('mb-role') === 'view' && store.get('mb-view')) startViewer(store.get('mb-view'));
+else if (store.get('mb-role') === 'cam' && store.get('mb-room')) startCamera();
+}
+</script>
+</body>
+</html>
