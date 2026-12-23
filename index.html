@@ -458,10 +458,21 @@ function musicBox(name, out){
   return () => clearInterval(iv);
 }
 function heartbeat(out){
-  const lp = filt('lowpass', 160); lp.connect(out);
+  // colunas pequenas (iPad/iPhone) não tocam abaixo de ~150 Hz: o batimento usa 90-260 Hz e um toque de corpo filtrado
+  const lp = filt('lowpass', 900); lp.connect(out);
   let t = ac.currentTime + .1;
-  const thump = (at, a) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(65, at); o.frequency.exponentialRampToValueAtTime(38, at + .18); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(a, at + .02); g.gain.exponentialRampToValueAtTime(.001, at + .22); o.connect(g); g.connect(lp); o.start(at); o.stop(at + .25); };
-  const iv = setInterval(() => { while (t < ac.currentTime + 1) { thump(t, 1.4); thump(t + .3, .9); t += 60 / 66; } }, 250);
+  const thump = (at, a) => {
+    [[1, 'sine', .8], [2, 'triangle', .8], [3, 'sine', .45]].forEach(([h, type, m]) => {
+      const o = ac.createOscillator(), g = ac.createGain(); o.type = type;
+      o.frequency.setValueAtTime(95 * h, at); o.frequency.exponentialRampToValueAtTime(70 * h, at + .14);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(a * m, at + .012); g.gain.exponentialRampToValueAtTime(.001, at + .2);
+      o.connect(g); g.connect(lp); o.start(at); o.stop(at + .22);
+    });
+    const n = ac.createBufferSource(), bp = filt('bandpass', 240, 1.2), ng = ac.createGain();
+    n.buffer = noise('brown'); ng.gain.setValueAtTime(a * .9, at); ng.gain.exponentialRampToValueAtTime(.001, at + .09);
+    n.connect(bp); bp.connect(ng); ng.connect(lp); n.start(at, Math.random() * 6, .1);
+  };
+  const iv = setInterval(() => { while (t < ac.currentTime + 1) { thump(t, 1); thump(t + .3, .65); t += 60 / 66; } }, 250);
   return () => clearInterval(iv);
 }
 function rain(out){
@@ -486,7 +497,7 @@ function sea(out){
   return () => nodes.forEach(n => { try { n.stop(); } catch(e){} });
 }
 function white(out){ const lp = filt('lowpass', 7000); lp.connect(out); const s = loopSrc('white', lp); return () => { try { s.stop(); } catch(e){} }; }
-const LEVEL = {chuva: 3, branco: 2.5, mar: 2.2, coracao: .8, embalar: 1.6, estrela: 1.6};
+const LEVEL = {chuva: 3, branco: 2.5, mar: 2.2, coracao: 1.2, embalar: 1.6, estrela: 1.6};
 const MAKERS = {chuva: rain, branco: white, mar: sea, coracao: heartbeat, embalar: o => musicBox('embalar', o), estrela: o => musicBox('estrela', o)};
 function playSound(name){
   try { actx(); if (ac.state !== 'running') ac.resume().catch(()=>{}); } catch(e) { return; }
