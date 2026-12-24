@@ -190,13 +190,14 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
     <div class="panel">
       <h2>iPad</h2>
       <p class="now" id="battery">Bateria: à espera do iPad…</p>
+      <p class="hint" style="margin-top:6px" id="camHint"></p>
       <p class="hint" style="margin-top:6px" id="refreshInfo">A ligação renova-se sozinha a cada 30 minutos.</p>
       <div class="row"><button class="btn" id="camToggle" disabled>Desligar câmara</button><button class="btn" id="restartCam" disabled>Reiniciar câmara</button><button class="btn" id="reloadCam" disabled>Recarregar página do iPad</button></div>
     </div>
   </div>
 </section>
 
-<div id="cover" role="button" tabindex="0"><b id="coverTalk"></b><span>A transmitir · toca para mostrar</span></div>
+<div id="cover" role="button" tabindex="0"><b id="coverTalk"></b><span id="coverTxt">A transmitir · toca para mostrar</span></div>
 <div id="tapNeed" role="button" tabindex="0">Toca no ecrã para ligar o som do monitor</div>
 <audio id="talkAudio" autoplay playsinline></audio>
 
@@ -206,6 +207,7 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
 {
 const $ = id => document.getElementById(id);
 const PEER_OPTS = Object.assign({debug:1, config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}]}}, window.__PEER_OPTS || {});
+const VERSION = 4;
 const REFRESH_MS = window.__MB_REFRESH_MS || 30 * 60000;
 const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 const newId = () => 'bebe-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
@@ -325,6 +327,7 @@ async function setCam(on){
     if (micSrc) { try { micSrc.disconnect(); } catch(e){} micSrc = null; }
     analyser = null; prevFrame = null; cryOn = false; loudHist = [];
     try { if (wakeLock) wakeLock.release(); } catch(e){} wakeLock = null;
+    dimmed = true; applyCover();
   } else {
     try { await getStream(); $('camMsg').hidden = true; for (const id of viewers.keys()) callViewer(id); keepAwake(); }
     catch(e) { S.camOff = true; saveState(); camFail('Não consegui ligar a câmara (' + (e.name || 'erro') + ').'); }
@@ -335,12 +338,13 @@ function camOffUI(){
   $('camOnOff').textContent = S.camOff ? 'Ligar câmara' : 'Desligar câmara';
   $('camOnOff').classList.toggle('on', S.camOff);
   $('camOffMsg').hidden = !S.camOff;
+  $('coverTxt').textContent = S.camOff ? 'Câmara desligada · toca para mostrar' : 'A transmitir · toca para mostrar';
   $('flip').disabled = $('quality').disabled = S.camOff;
 }
 function drop(id){ const v = viewers.get(id); if (!v) return; viewers.delete(id); try{v.call.close()}catch(e){} try{v.conn.close()}catch(e){} updateCount(); }
 function sendTo(conn, m){ try { if (conn.open) conn.send(m); } catch(e){} }
 function broadcast(m){ for (const v of viewers.values()) sendTo(v.conn, m); }
-function stateMsg(){ return {type:'state', sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, talk:S.talk, sens:S.sens, camOff:S.camOff, battery, audio: !!(ac && ac.state === 'running'), now: Date.now()}; }
+function stateMsg(){ return {type:'state', v:VERSION, sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, talk:S.talk, sens:S.sens, camOff:S.camOff, battery, audio: !!(ac && ac.state === 'running'), now: Date.now()}; }
 function saveState(){ store.set('mb-state', JSON.stringify({sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, sens:S.sens, camOff:S.camOff})); broadcast(stateMsg()); camTags(); }
 setInterval(() => { if (isOn('cam')) broadcast(stateMsg()); }, 4000);
 
@@ -647,15 +651,27 @@ setInterval(() => { if (isOn('view') && !document.hidden && !talkCall) connectVi
 
 function onViewData(d){
   if (!d || typeof d !== 'object') return;
-  if (d.type === 'state') { camS = d; renderViewer(); }
+  if (d.type === 'state') { camS = d; checkCamVersion(); if (pendingCam !== null && !!d.camOff === !pendingCam) { pendingCam = null; clearTimeout(pendingTimer); } renderViewer(); }
   else if (d.type === 'log') { renderLog(Array.isArray(d.items) ? d.items : []); }
   else if (d.type === 'event' && KIND[d.k]) { if ((d.k === 'cry' && aCfg.cry) || (d.k === 'motion' && aCfg.motion)) raiseAlert(d.k, d.t); }
+}
+let pendingCam = null, pendingTimer, lastAutoReload = 0;
+function checkCamVersion(){
+  if ((camS.v || 0) >= VERSION || Date.now() - lastAutoReload < 600000) return;
+  lastAutoReload = Date.now(); vsend({type:'reload'});
+  viewState('A atualizar a página do iPad…', '', '');
+}
+function askCam(on){
+  if (!vsend({type:'cam', on})) return;
+  pendingCam = on; clearTimeout(pendingTimer); renderViewer();
+  pendingTimer = setTimeout(() => { pendingCam = null; renderViewer(); $('camToggle').textContent = 'O iPad não respondeu'; $('camHint').textContent = 'O iPad não confirmou. Confirma que a página está aberta no iPad e que ele não bloqueou.'; }, 6000);
 }
 function renderViewer(){
   const s = camS || {};
   const off = !!s.camOff;
   $('offMsg').hidden = !off;
-  $('camToggle').textContent = off ? 'Ligar câmara' : 'Desligar câmara';
+  $('camToggle').textContent = pendingCam === false ? 'A desligar…' : pendingCam === true ? 'A ligar…' : off ? 'Ligar câmara' : 'Desligar câmara';
+  if (pendingCam === null && camS) $('camHint').textContent = off ? 'Câmara e microfone desligados no iPad. Para ligar daqui, a página tem de continuar aberta no iPad.' : '';
   if (off) { gotStream = false; if ($('remote').srcObject) $('remote').srcObject = null; $('viewMsg').hidden = true; $('viewStatus').textContent = 'Câmara desligada'; $('viewDot').className = 'dot'; }
   document.querySelectorAll('[data-snd]').forEach(b => b.classList.toggle('on', (b.dataset.snd || null) === (s.sound || null) && !!camS));
   document.querySelectorAll('[data-tmr]').forEach(b => b.classList.toggle('on', +b.dataset.tmr === pickTimer));
@@ -754,8 +770,8 @@ $('aMove').onchange = () => { aCfg.motion = $('aMove').checked; store.set('mb-am
 $('testAlert').onclick = () => { vctx().resume().catch(()=>{}); raiseAlert('cry', Date.now()); };
 let confirmClear = false;
 $('clearLog').onclick = () => { if (!confirmClear) { confirmClear = true; $('clearLog').textContent = 'Tens a certeza?'; setTimeout(() => { confirmClear = false; $('clearLog').textContent = 'Limpar registo'; }, 4000); return; } confirmClear = false; $('clearLog').textContent = 'Limpar registo'; vsend({type:'clearlog'}); };
-$('camToggle').onclick = () => vsend({type:'cam', on: !!(camS && camS.camOff)});
-$('camOnView').onclick = () => vsend({type:'cam', on:true});
+$('camToggle').onclick = () => askCam(!!(camS && camS.camOff));
+$('camOnView').onclick = () => askCam(true);
 $('restartCam').onclick = () => vsend({type:'restart'});
 let confirmReload = false;
 $('reloadCam').onclick = () => { if (!confirmReload) { confirmReload = true; $('reloadCam').textContent = 'Tens a certeza?'; setTimeout(() => { confirmReload = false; $('reloadCam').textContent = 'Recarregar página do iPad'; }, 4000); return; } confirmReload = false; $('reloadCam').textContent = 'Recarregar página do iPad'; vsend({type:'reload'}); };
