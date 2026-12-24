@@ -118,6 +118,7 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
     <div class="pill"><span class="dot" id="camDot"></span><span id="camStatus">A ligar…</span></div>
     <div class="tags" id="camTags"></div>
     <div class="msg" id="camMsg" hidden></div>
+    <div class="msg" id="camOffMsg" hidden><div><p>Câmara e microfone desligados.</p><button class="btn big on" id="camOnBig">Ligar câmara</button></div></div>
   </div>
   <div class="side">
     <div class="share">
@@ -129,6 +130,7 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
       </div>
     </div>
     <div class="bar">
+      <button class="btn" id="camOnOff">Desligar câmara</button>
       <button class="btn" id="flip">Trocar câmara</button>
       <select id="quality" aria-label="Qualidade"><option value="540">Qualidade normal</option><option value="360">Poupar bateria</option><option value="720">Alta qualidade</option></select>
       <button class="btn" id="camStop" hidden>Parar som</button>
@@ -145,6 +147,7 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
     <div class="alert" id="alert" role="alert"></div>
     <div class="tags" id="viewTags"></div>
     <div class="msg" id="viewMsg">A procurar a câmara…</div>
+    <div class="msg" id="offMsg" hidden><div><p>A câmara do iPad está desligada.</p><button class="btn big on" id="camOnView">Ligar câmara</button></div></div>
   </div>
   <div class="bar">
     <button class="btn on" id="sound">Ligar som</button>
@@ -188,7 +191,7 @@ h2{font-size:17px;margin:0 0 10px;font-weight:800}
       <h2>iPad</h2>
       <p class="now" id="battery">Bateria: à espera do iPad…</p>
       <p class="hint" style="margin-top:6px" id="refreshInfo">A ligação renova-se sozinha a cada 30 minutos.</p>
-      <div class="row"><button class="btn" id="restartCam" disabled>Reiniciar câmara</button><button class="btn" id="reloadCam" disabled>Recarregar página do iPad</button></div>
+      <div class="row"><button class="btn" id="camToggle" disabled>Desligar câmara</button><button class="btn" id="restartCam" disabled>Reiniciar câmara</button><button class="btn" id="reloadCam" disabled>Recarregar página do iPad</button></div>
     </div>
   </div>
 </section>
@@ -223,7 +226,7 @@ const KIND = {cry:'Choro', motion:'Movimento'};
 let camPeer, stream, facing = store.get('mb-facing') || 'environment', room = store.get('mb-room');
 const viewers = new Map();
 let wakeLock = null, camRetry, dimmed = false;
-const S = Object.assign({sound:null, vol:50, endsAt:0, light:0, talk:false, sens:'media'}, JSON.parse(store.get('mb-state') || '{}'));
+const S = Object.assign({sound:null, vol:50, endsAt:0, light:0, talk:false, sens:'media', camOff:false}, JSON.parse(store.get('mb-state') || '{}'));
 S.talk = false;
 let battery = null, logItems = JSON.parse(store.get('mb-log') || '[]');
 
@@ -234,7 +237,7 @@ function drawShare(){
   $('qr').innerHTML = q.createSvgTag({cellSize:4, margin:0, scalable:true});
 }
 function camState(text, kind){ $('camStatus').textContent = text; $('camDot').className = 'dot ' + (kind || ''); }
-function updateCount(){ const n = viewers.size; camState(n ? 'A transmitir · ' + n + ' a ver' : 'Pronta · ninguém a ver', 'live'); }
+function updateCount(){ const n = viewers.size; if (S.camOff) { camState('Câmara desligada' + (n ? ' · ' + n + ' ligado' : ''), ''); return; } camState(n ? 'A transmitir · ' + n + ' a ver' : 'Pronta · ninguém a ver', 'live'); }
 function constraints(){
   const h = +$('quality').value, w = Math.round(h * 16 / 9);
   return {video:{facingMode:{ideal:facing}, width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:15, max:20}},
@@ -255,6 +258,7 @@ async function getStream(){
 }
 async function restartStream(force){
   if (document.hidden || !isOn('cam')) return;
+  if (S.camOff) return;
   if (!force && stream && stream.getTracks().every(t => t.readyState === 'live' && !t.muted)) return;
   try { await getStream(); } catch(e) { setTimeout(() => location.reload(), 5000); }
 }
@@ -264,9 +268,12 @@ async function startCamera(){
   $('quality').value = store.get('mb-quality') || '540';
   drawShare();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camFail('Este browser não deixa usar a câmara. Abre este link no Safari, com https.'); return; }
-  try { await getStream(); }
-  catch(e) { camFail('Não consegui usar a câmara (' + (e.name || 'erro') + '). Em Definições › Safari › Câmara e Microfone escolhe “Permitir”, e recarrega.'); return; }
-  connectCam(); keepAwake(); initBattery();
+  if (!S.camOff) {
+    try { await getStream(); }
+    catch(e) { camFail('Não consegui usar a câmara (' + (e.name || 'erro') + '). Em Definições › Safari › Câmara e Microfone escolhe “Permitir”, e recarrega.'); return; }
+    keepAwake();
+  }
+  connectCam(); initBattery(); camOffUI();
   ensureAudio();
   if (S.sound && (!S.endsAt || S.endsAt > Date.now())) playSound(S.sound); else { S.sound = null; S.endsAt = 0; }
   applyCover(); camTags();
@@ -280,10 +287,8 @@ function connectCam(){
   p.on('open', updateCount);
   p.on('connection', conn => {
     conn.on('open', () => {
-      const call = p.call(conn.peer, stream);
-      viewers.set(conn.peer, {conn, call}); updateCount();
-      call.on('close', () => drop(conn.peer));
-      call.on('error', () => drop(conn.peer));
+      viewers.set(conn.peer, {conn, call:null}); updateCount();
+      if (!S.camOff && stream) callViewer(conn.peer);
       sendTo(conn, stateMsg()); sendTo(conn, {type:'log', items:logItems});
     });
     conn.on('data', d => onCamData(conn, d));
@@ -304,11 +309,39 @@ function connectCam(){
     camRetry = setTimeout(connectCam, 5000);
   });
 }
+function callViewer(id){
+  const v = viewers.get(id); if (!v || !camPeer || !stream) return;
+  const call = camPeer.call(id, stream); v.call = call;
+  call.on('close', () => { if (v.call === call) drop(id); });
+  call.on('error', () => { if (v.call === call) drop(id); });
+}
+async function setCam(on){
+  if (on === !S.camOff) return;
+  S.camOff = !on; saveState();
+  if (!on) {
+    for (const v of viewers.values()) { const c = v.call; v.call = null; try { c && c.close(); } catch(e){} }
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; $('preview').srcObject = null;
+    if (micSrc) { try { micSrc.disconnect(); } catch(e){} micSrc = null; }
+    analyser = null; prevFrame = null; cryOn = false; loudHist = [];
+    try { if (wakeLock) wakeLock.release(); } catch(e){} wakeLock = null;
+  } else {
+    try { await getStream(); $('camMsg').hidden = true; for (const id of viewers.keys()) callViewer(id); keepAwake(); }
+    catch(e) { S.camOff = true; saveState(); camFail('Não consegui ligar a câmara (' + (e.name || 'erro') + ').'); }
+  }
+  camOffUI(); updateCount();
+}
+function camOffUI(){
+  $('camOnOff').textContent = S.camOff ? 'Ligar câmara' : 'Desligar câmara';
+  $('camOnOff').classList.toggle('on', S.camOff);
+  $('camOffMsg').hidden = !S.camOff;
+  $('flip').disabled = $('quality').disabled = S.camOff;
+}
 function drop(id){ const v = viewers.get(id); if (!v) return; viewers.delete(id); try{v.call.close()}catch(e){} try{v.conn.close()}catch(e){} updateCount(); }
 function sendTo(conn, m){ try { if (conn.open) conn.send(m); } catch(e){} }
 function broadcast(m){ for (const v of viewers.values()) sendTo(v.conn, m); }
-function stateMsg(){ return {type:'state', sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, talk:S.talk, sens:S.sens, battery, audio: !!(ac && ac.state === 'running'), now: Date.now()}; }
-function saveState(){ store.set('mb-state', JSON.stringify({sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, sens:S.sens})); broadcast(stateMsg()); camTags(); }
+function stateMsg(){ return {type:'state', sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, talk:S.talk, sens:S.sens, camOff:S.camOff, battery, audio: !!(ac && ac.state === 'running'), now: Date.now()}; }
+function saveState(){ store.set('mb-state', JSON.stringify({sound:S.sound, vol:S.vol, endsAt:S.endsAt, light:S.light, sens:S.sens, camOff:S.camOff})); broadcast(stateMsg()); camTags(); }
 setInterval(() => { if (isOn('cam')) broadcast(stateMsg()); }, 4000);
 
 function onCamData(conn, d){
@@ -320,7 +353,8 @@ function onCamData(conn, d){
   else if (d.type === 'talk') setTalk(!!d.on);
   else if (d.type === 'sens') { if (['baixa','media','alta'].includes(d.sens)) { S.sens = d.sens; saveState(); } }
   else if (d.type === 'clearlog') { logItems = []; saveLog(); }
-  else if (d.type === 'restart') { restartStream(true); if (camPeer && camPeer.disconnected) camPeer.reconnect(); }
+  else if (d.type === 'cam') setCam(!!d.on);
+  else if (d.type === 'restart') { if (S.camOff) return; restartStream(true); if (camPeer && camPeer.disconnected) camPeer.reconnect(); }
   else if (d.type === 'reload') setTimeout(() => location.reload(), 500);
 }
 function setTalk(on){ S.talk = on; quietUntil = Date.now() + (on ? 600000 : 2500); setVolume(); $('coverTalk').textContent = on ? 'A falar do iPhone…' : ''; broadcast(stateMsg()); camTags(); }
@@ -542,6 +576,8 @@ $('newRoom').onclick = () => {
   confirmNew = false; $('newRoom').textContent = 'Novo link';
   room = newId(); store.set('mb-room', room); viewers.clear(); drawShare(); connectCam();
 };
+$('camOnOff').onclick = () => setCam(S.camOff);
+$('camOnBig').onclick = () => setCam(true);
 $('camStop').onclick = () => { stopSound(); saveState(); };
 $('dim').onclick = () => { dimmed = true; applyCover(); };
 $('cover').onclick = () => { dimmed = false; if (S.light) { S.light = 0; saveState(); } applyCover(); };
@@ -558,7 +594,7 @@ let pickTimer = +(store.get('mb-timer') || 30);
 
 function viewState(text, kind, big){ $('viewStatus').textContent = text; $('viewDot').className = 'dot ' + (kind || ''); $('viewMsg').hidden = !big; if (big) $('viewMsg').textContent = big; }
 function vsend(m){ try { if (viewConn && viewConn.open) { viewConn.send(m); return true; } } catch(e){} return false; }
-function setControls(on){ ['talk','restartCam','reloadCam'].forEach(id => $(id).disabled = !on); }
+function setControls(on){ ['talk','restartCam','reloadCam','camToggle'].forEach(id => $(id).disabled = !on); }
 function startViewer(id){
   viewRoom = id; store.set('mb-view', id); store.set('mb-role', 'view');
   show('view'); try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
@@ -587,9 +623,9 @@ function connectViewer(){
       viewState('Em direto', 'live', ''); $('viewMsg').hidden = true;
       meter(s);
     });
-    call.on('close', () => { if (p === viewPeer) lost(); });
+    call.on('close', () => { if (p !== viewPeer) return; if (camS && camS.camOff) { gotStream = false; return; } lost(); });
     const pc = call.peerConnection;
-    if (pc) pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed' && p === viewPeer) lost(); });
+    if (pc) pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed' && p === viewPeer && !(camS && camS.camOff)) lost(); });
   });
   p.on('error', e => {
     if (p !== viewPeer) return;
@@ -617,6 +653,10 @@ function onViewData(d){
 }
 function renderViewer(){
   const s = camS || {};
+  const off = !!s.camOff;
+  $('offMsg').hidden = !off;
+  $('camToggle').textContent = off ? 'Ligar câmara' : 'Desligar câmara';
+  if (off) { gotStream = false; if ($('remote').srcObject) $('remote').srcObject = null; $('viewMsg').hidden = true; $('viewStatus').textContent = 'Câmara desligada'; $('viewDot').className = 'dot'; }
   document.querySelectorAll('[data-snd]').forEach(b => b.classList.toggle('on', (b.dataset.snd || null) === (s.sound || null) && !!camS));
   document.querySelectorAll('[data-tmr]').forEach(b => b.classList.toggle('on', +b.dataset.tmr === pickTimer));
   document.querySelectorAll('[data-light]').forEach(b => b.classList.toggle('on', +b.dataset.light === (s.light || 0)));
@@ -714,6 +754,8 @@ $('aMove').onchange = () => { aCfg.motion = $('aMove').checked; store.set('mb-am
 $('testAlert').onclick = () => { vctx().resume().catch(()=>{}); raiseAlert('cry', Date.now()); };
 let confirmClear = false;
 $('clearLog').onclick = () => { if (!confirmClear) { confirmClear = true; $('clearLog').textContent = 'Tens a certeza?'; setTimeout(() => { confirmClear = false; $('clearLog').textContent = 'Limpar registo'; }, 4000); return; } confirmClear = false; $('clearLog').textContent = 'Limpar registo'; vsend({type:'clearlog'}); };
+$('camToggle').onclick = () => vsend({type:'cam', on: !!(camS && camS.camOff)});
+$('camOnView').onclick = () => vsend({type:'cam', on:true});
 $('restartCam').onclick = () => vsend({type:'restart'});
 let confirmReload = false;
 $('reloadCam').onclick = () => { if (!confirmReload) { confirmReload = true; $('reloadCam').textContent = 'Tens a certeza?'; setTimeout(() => { confirmReload = false; $('reloadCam').textContent = 'Recarregar página do iPad'; }, 4000); return; } confirmReload = false; $('reloadCam').textContent = 'Recarregar página do iPad'; vsend({type:'reload'}); };
